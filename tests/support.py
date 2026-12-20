@@ -95,3 +95,35 @@ def chapters(path: Path) -> list[dict]:
 def format_tags(path: Path) -> dict:
     tags = _probe(path, '-show_format').get('format', {}).get('tags', {})
     return {key.lower(): value for key, value in tags.items()}
+
+
+# Playlist step helpers (fake yt-dlp)
+
+def flat_video(video_id: str, title: str) -> dict:
+    """A video entry as yt-dlp --flat-playlist lists it."""
+    return {'_type': 'url', 'ie_key': 'Youtube', 'id': video_id, 'title': title,
+            'url': f'https://www.youtube.com/watch?v={video_id}'}
+
+
+def run_playlist_step(target: Path, listings: dict, *, playlist_id: str, title: str, playlist_count: str,
+                      url: str, fail: bool = False) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+    """Run lib/process_playlist.py with the fake yt-dlp; return the result and the listing calls."""
+    with tempfile.TemporaryDirectory() as temp:
+        listings_file = Path(temp) / 'listings.json'
+        calls_file = Path(temp) / 'calls.jsonl'
+        write_json(listings_file, listings)
+        env = {'FAKE_YT_DLP_LISTINGS': str(listings_file), 'FAKE_YT_DLP_CALLS': str(calls_file)}
+        if fail:
+            env['FAKE_YT_DLP_FAIL'] = '1'
+        result = run_lib('process_playlist.py',
+                         '--target-directory', f'{target}/', '--yt-dlp-path', str(FAKE_YT_DLP),
+                         '--playlist-id', playlist_id, '--title', title,
+                         '--playlist-count', playlist_count, '--url', url, env=env)
+        calls = []
+        if calls_file.exists():
+            calls = [json.loads(line) for line in calls_file.read_text(encoding='utf-8').splitlines()]
+    return result, calls
+
+
+def read_summary(target: Path) -> dict:
+    return json.loads((target / 'summary.log.json').read_text(encoding='utf-8'))
