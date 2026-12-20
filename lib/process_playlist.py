@@ -66,15 +66,60 @@ def _video_entry(index: int, entry: dict, downloaded_ids: set[str]) -> dict:
     }
 
 
+def is_playlist_entry(entry: dict) -> bool:
+    """True for entries that are playlists: channel tabs (_type playlist) and playlist links (YoutubeTab)."""
+    return entry.get('_type') == 'playlist' or entry.get('ie_key') == 'YoutubeTab'
+
+
+def _child_counts(child_record: object) -> dict | None:
+    """The three counts from a child playlist's summary record, or None if it has none."""
+    if not isinstance(child_record, dict):
+        return None
+    counts = {key: child_record.get(key) for key in COUNT_KEYS}
+    if not all(isinstance(value, int) for value in counts.values()):
+        return None
+    return counts
+
+
+def _playlist_entry(index: int, entry: dict, summary: dict, title: str) -> dict:
+    counts = _child_counts(summary.get(entry.get('title')))
+    if counts is None:
+        warning(f'No record for child playlist "{entry.get("title")}" of "{title}"; left out of the totals')
+        counts = dict.fromkeys(COUNT_KEYS)
+    return {
+        'index': str(index),
+        'id': entry.get('id'),
+        'title': entry.get('title'),
+        'url': entry.get('url') or entry.get('webpage_url'),
+        **counts,
+    }
+
+
 def build_record(listing: list[dict], downloaded_ids: set[str], summary: dict, playlist_count_arg: str,
                  title: str) -> dict:
-    """Return the counts and entries for one playlist."""
-    entries = [_video_entry(index, entry, downloaded_ids) for index, entry in enumerate(listing, start=1)]
-    try:
-        playlist_count = int(playlist_count_arg)
-    except ValueError:
-        playlist_count = len(entries)
-    download_count = sum(1 for entry in entries if entry['downloaded'])
+    """Return the counts and entries for one playlist.
+
+    A container (a playlist that lists playlists, such as a channel wrapper or a Playlists tab)
+    gets totals summed from its children's records in summary.log.json plus its own videos.
+    yt-dlp runs playlist steps from the innermost playlist outwards, so the children's records
+    from this run are already written.
+    """
+    if not any(is_playlist_entry(entry) for entry in listing):
+        entries = [_video_entry(index, entry, downloaded_ids) for index, entry in enumerate(listing, start=1)]
+        try:
+            playlist_count = int(playlist_count_arg)
+        except ValueError:
+            playlist_count = len(entries)
+        download_count = sum(1 for entry in entries if entry['downloaded'])
+    else:
+        entries = [_playlist_entry(index, entry, summary, title) if is_playlist_entry(entry)
+                   else _video_entry(index, entry, downloaded_ids)
+                   for index, entry in enumerate(listing, start=1)]
+        videos = [entry for entry in entries if 'downloaded' in entry]
+        children = [entry for entry in entries if 'downloaded' not in entry and entry['playlist_count'] is not None]
+        playlist_count = len(videos) + sum(entry['playlist_count'] for entry in children)
+        download_count = (sum(1 for entry in videos if entry['downloaded'])
+                          + sum(entry['playlist_download_count'] for entry in children))
     return {
         'playlist_count': playlist_count,
         'playlist_download_count': download_count,
