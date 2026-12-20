@@ -5,7 +5,11 @@ import the step modules directly.
 """
 
 import json
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -39,3 +43,55 @@ def make_playlist_json(directory: Path, name: str, playlist_id: str, title: str,
     info_path = directory / f'{name}.info.json'
     write_json(info_path, {'_type': 'playlist', 'id': playlist_id, 'title': title, **extra})
     return info_path
+
+
+def run_lib(script: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    """Run a step script from lib/ the way the entry script's --exec does."""
+    return subprocess.run(['python3', str(LIB_DIR / script), *args], capture_output=True, text=True,
+                          env={**os.environ, **(env or {})})
+
+
+# Media helpers (ffmpeg and ffprobe)
+
+def has_ffmpeg() -> bool:
+    return shutil.which('ffmpeg') is not None and shutil.which('ffprobe') is not None
+
+
+def _ffmpeg(*args: str) -> None:
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', *args], check=True)
+
+
+def make_video(path: Path) -> None:
+    """Create a 1-second MKV with video, audio, a global title and one chapter."""
+    with tempfile.TemporaryDirectory() as temp:
+        metadata = Path(temp) / 'metadata.txt'
+        metadata.write_text(';FFMETADATA1\ntitle=Fixture\n\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Intro\n')
+        _ffmpeg('-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x48:rate=10',
+                '-f', 'lavfi', '-i', 'sine=duration=1',
+                '-i', str(metadata),
+                '-map', '0', '-map', '1', '-map_metadata', '2', '-map_chapters', '2',
+                '-c:v', 'mpeg4', '-c:a', 'aac', str(path))
+
+
+def make_png(path: Path) -> None:
+    """Create a 32x32 PNG thumbnail."""
+    _ffmpeg('-f', 'lavfi', '-i', 'color=c=red:s=32x32', '-frames:v', '1', str(path))
+
+
+def _probe(path: Path, *sections: str) -> dict:
+    output = subprocess.run(['ffprobe', '-v', 'error', '-print_format', 'json', *sections, str(path)],
+                            capture_output=True, text=True, check=True).stdout
+    return json.loads(output)
+
+
+def streams(path: Path) -> list[dict]:
+    return _probe(path, '-show_streams').get('streams', [])
+
+
+def chapters(path: Path) -> list[dict]:
+    return _probe(path, '-show_chapters').get('chapters', [])
+
+
+def format_tags(path: Path) -> dict:
+    tags = _probe(path, '-show_format').get('format', {}).get('tags', {})
+    return {key.lower(): value for key, value in tags.items()}

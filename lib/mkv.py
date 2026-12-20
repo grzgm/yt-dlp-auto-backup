@@ -1,0 +1,74 @@
+"""Probe MKV streams and replace attachments in one ffmpeg pass."""
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Attachment:
+    path: str
+    filename: str
+    mimetype: str
+
+
+class MkvError(Exception):
+    """ffprobe or ffmpeg failed."""
+
+
+def probe_streams(path: str) -> list[dict]:
+    """Return the stream list ffprobe reports for a file."""
+    result = subprocess.run(['ffprobe', '-v', 'error', '-print_format', 'json', '-show_streams', path],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise MkvError(f'ffprobe failed for {path}: {result.stderr.strip()}')
+    try:
+        return json.loads(result.stdout).get('streams', [])
+    except ValueError as exc:
+        raise MkvError(f'ffprobe returned invalid JSON for {path}: {exc}') from exc
+
+
+def stream_mimetype(stream: dict) -> str:
+    """Return a stream's mimetype tag in lower case, matching the tag name in any case.
+
+    After yt-dlp rewrites a file on a re-run, the cover is a PNG video track tagged
+    MIMETYPE=image/png, so both the tag name and the value are compared case-insensitively.
+    """
+    for key, value in stream.get('tags', {}).items():
+        if key.lower() == 'mimetype':
+            return str(value).lower()
+    return ''
+
+
+def replace_attachments(video_path: str, attachments: list[Attachment]) -> None:
+    """Rewrite the MKV once: drop data streams and old copies of these attachments, add the new ones.
+
+    Every stream, of any type, whose mimetype matches one of the new attachments is removed,
+    so duplicates and stray cover tracks left by earlier runs are cleaned up too. The original
+    file is replaced only if ffmpeg succeeds.
+    """
+    if not attachments:
+        return
+    replaced_types = {attachment.mimetype.lower() for attachment in attachments}
+    kept = [index for index, stream in enumerate(probe_streams(video_path))
+            if stream.get('codec_type') != 'data' and stream_mimetype(stream) not in replaced_types]
+
+    temp_path = os.path.splitext(video_path)[0] + '.tmp.mkv'
+    command = ['ffmpeg', '-v', 'error', '-y', '-i', video_path]
+    for index in kept:
+        command += ['-map', f'0:{index}']
+    command += ['-c', 'copy', '-ignore_unknown']
+    for position, attachment in enumerate(attachments):
+        output_index = len(kept) + position
+        command += ['-attach', attachment.path,
+                    f'-metadata:s:{output_index}', f'mimetype={attachment.mimetype}',
+                    f'-metadata:s:{output_index}', f'filename={attachment.filename}']
+    command.append(temp_path)
+
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise MkvError(f'ffmpeg failed for {video_path}: {result.stderr.strip()}')
+    os.replace(temp_path, video_path)
