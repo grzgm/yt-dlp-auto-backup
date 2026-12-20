@@ -28,7 +28,7 @@ A Bash wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) for archiving v
 
 | Option | Description | Default |
 |---|---|---|
-| `--batch-file <file>` | Text file with the URLs to download. Required. | |
+| `--batch-file <file>` | Text file with the URLs to download, or `-` to read them from standard input. Required. | |
 | `--yt-dlp-path <file>` | Path to the yt-dlp zipimport binary. | `~/Videos/yt-dlp` |
 | `--output-type <type>` | Directory layout: `bare`, `video`, `playlist` or `channel`. | `playlist` |
 | `--windows-filenames` | Makes filenames Windows-compatible, which is useful when saving to an NTFS or exFAT drive. | Off |

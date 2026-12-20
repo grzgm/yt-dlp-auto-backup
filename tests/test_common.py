@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import support  # noqa: F401  (puts lib/ on sys.path)
+from support import run_lib
 from common import JsonFileError, error, read_json, run_step, warning, write_json
 
 
@@ -73,6 +73,17 @@ class StepTests(unittest.TestCase):
             warning('careful')
         self.assertIn('[auto-backup] ERROR: boom', stderr.getvalue())
         self.assertIn('[auto-backup] WARNING: careful', stderr.getvalue())
+
+
+class StepScriptTests(unittest.TestCase):
+    def test_steps_find_their_modules_with_pythonsafepath(self):
+        # PYTHONSAFEPATH stops Python adding the script's folder to sys.path
+        for script in ('process_video.py', 'process_playlist.py'):
+            with self.subTest(script):
+                result = run_lib(script, env={'PYTHONSAFEPATH': '1'})
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn('ModuleNotFoundError', result.stderr)
+                self.assertIn('Usage:', result.stderr)
 
 
 if __name__ == '__main__':

@@ -26,6 +26,18 @@ class VideoStepTests(unittest.TestCase):
     def count(self, mimetype):
         return len([s for s in streams(self.video) if stream_mimetype(s) == mimetype])
 
+    def rewrite_like_yt_dlp(self):
+        """What yt-dlp --embed-metadata does to an existing file on every re-run."""
+        temp = self.dir / 'rewrite.mkv'
+        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.video), '-map', '0', '-dn', '-ignore_unknown',
+                        '-c', 'copy', str(temp)], check=True)
+        os.replace(temp, self.video)
+
+    def stray_cover_tracks(self):
+        """PNG video tracks that are not cover art: what the rewrite turns the cover into."""
+        return [s for s in streams(self.video)
+                if s.get('codec_name') == 'png' and not s.get('disposition', {}).get('attached_pic')]
+
     def test_attaches_info_json_and_cover_once(self):
         result = run_lib('process_video.py', str(self.video))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -36,21 +48,24 @@ class VideoStepTests(unittest.TestCase):
 
     def test_rerun_after_metadata_rewrite_leaves_no_stray_cover_track(self):
         run_lib('process_video.py', str(self.video))
-        # What yt-dlp --embed-metadata does to an existing file on every re-run
-        temp = self.dir / 'rewrite.mkv'
-        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.video), '-map', '0', '-dn', '-ignore_unknown',
-                        '-c', 'copy', str(temp)], check=True)
-        os.replace(temp, self.video)
-
-        def stray():
-            return [s for s in streams(self.video)
-                    if s.get('codec_name') == 'png' and not s.get('disposition', {}).get('attached_pic')]
-
-        self.assertTrue(stray())  # precondition: the cover became a PNG video track
+        self.rewrite_like_yt_dlp()
+        self.assertTrue(self.stray_cover_tracks())  # precondition: the cover became a PNG video track
         make_png(self.png)
         self.assertEqual(run_lib('process_video.py', str(self.video)).returncode, 0)
         self.assertEqual((self.count('application/json'), self.count('image/png')), (1, 1))
-        self.assertEqual(stray(), [])
+        self.assertEqual(self.stray_cover_tracks(), [])
+
+    def test_rerun_without_thumbnail_keeps_the_cover_as_cover_art(self):
+        run_lib('process_video.py', str(self.video))
+        self.rewrite_like_yt_dlp()
+        self.assertTrue(self.stray_cover_tracks())  # precondition
+        # The thumbnail download failed on this re-run, so there is no PNG on disk
+        result = run_lib('process_video.py', str(self.video))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('WARNING', result.stderr)
+        self.assertEqual((self.count('application/json'), self.count('image/png')), (1, 1))
+        self.assertEqual(self.stray_cover_tracks(), [])
+        self.assertEqual([path.name for path in self.dir.iterdir() if path.suffix == '.png'], [])
 
     def test_duplicates_from_older_versions_are_removed(self):
         # Two info.json attachments, as an older version could leave behind

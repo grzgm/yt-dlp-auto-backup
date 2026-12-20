@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -64,6 +65,24 @@ class EntryScriptTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(path, result.stderr)
 
+    def test_batch_file_from_stdin(self):
+        result = run_script('--yt-dlp-path', str(FAKE_YT_DLP), '--batch-file', '-', str(self.target), env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(value(json.loads(self.argv_file.read_text()), '--batch-file'), '-')
+
+    def test_batch_file_from_process_substitution(self):
+        # <(...) gives a /dev/fd path that is a pipe, not a regular file
+        result = subprocess.run(['bash', '-c', '"$0" --yt-dlp-path "$1" --batch-file <(echo url) "$2"',
+                                 str(SCRIPT), str(FAKE_YT_DLP), str(self.target)],
+                                capture_output=True, text=True, env={**os.environ, **self.env}, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(value(json.loads(self.argv_file.read_text()), '--batch-file').startswith('/dev/fd/'))
+
+    def test_batch_file_that_is_a_directory_exits_1(self):
+        result = run_script('--yt-dlp-path', str(FAKE_YT_DLP), '--batch-file', str(self.tmp), env=self.env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(self.tmp), result.stderr)
+
     def test_missing_ffmpeg_exits_1(self):
         path = tools_bin(self.tmp / 'tools', ['env', 'bash', 'python3', 'dirname', 'readlink', 'mkdir', 'tee'])
         result = run_script('--yt-dlp-path', str(FAKE_YT_DLP), '--batch-file', str(self.batch), str(self.target),
@@ -104,6 +123,15 @@ class EntryScriptTests(unittest.TestCase):
             f"--yt-dlp-path {exec_quote(str(FAKE_YT_DLP))} --playlist-id %(id)q --title %(title)q "
             f"--playlist-count %(playlist_count)q --url %(webpage_url)q",
         ])
+
+    def test_exec_quote_works_in_old_bash_compat_mode(self):
+        # Bash 4.2 and older (for example macOS /bin/bash 3.2) treat quotes in ${var//pattern/string} differently
+        function = re.search(r'^exec_quote\(\) \{.*?^\}', SCRIPT.read_text(), re.MULTILINE | re.DOTALL).group(0)
+        for compat in ('42', ''):
+            with self.subTest(BASH_COMPAT=compat or 'default'):
+                result = subprocess.run(['bash', '-c', f'{function}\nexec_quote "$1"', 'bash', "it's 100%"],
+                                        capture_output=True, text=True, env={**os.environ, 'BASH_COMPAT': compat})
+                self.assertEqual(result.stdout, exec_quote("it's 100%"))
 
     def test_lib_found_through_symlink_from_other_folder(self):
         link = self.tmp / 'backup.sh'

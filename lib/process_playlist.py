@@ -12,6 +12,11 @@ import os
 import subprocess
 import sys
 
+# Find the modules next to this script even when PYTHONSAFEPATH keeps its folder off sys.path
+_LIB_DIR = os.path.dirname(os.path.abspath(__file__))
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
 from common import JsonFileError, JsonUnreadableError, error, info, read_json, run_step, warning, write_json
 from scan import scan_target
 

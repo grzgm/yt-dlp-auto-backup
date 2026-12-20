@@ -47,7 +47,7 @@ Usage: ${script_name} --batch-file <file> [options] [target_directory]
 Back up the videos, playlists and channels listed in a batch file with yt-dlp.
 
 Options:
-  --batch-file <file>     File with one URL per line (required)
+  --batch-file <file>     File with one URL per line, or - to read stdin (required)
   --yt-dlp-path <file>    yt-dlp zipimport binary (default: ${default_yt_dlp_path})
   --output-type <type>    Folder layout (default: ${default_output_type}):
                             bare      every video directly in the target directory
@@ -73,8 +73,11 @@ die() {
 # Quote a value for an --exec command: yt-dlp runs it with /bin/sh after expanding its
 # output template, so the value needs POSIX single quotes and every % doubled.
 # printf %q is not used because it can produce $'...', which /bin/sh may not understand.
+# The quote characters are held in variables, because bash 4.2 and older (for example
+# macOS /bin/bash 3.2) handle quotes inside ${var//pattern/string} differently.
 exec_quote() {
-    local quoted="'${1//\'/\'\\\'\'}'"
+    local single_quote="'" escaped_quote="'\\''"
+    local quoted="'${1//$single_quote/$escaped_quote}'"
     printf '%s' "${quoted//%/%%}"
 }
 
@@ -125,7 +128,10 @@ for tool in python3 ffmpeg ffprobe; do
     command -v "$tool" > /dev/null || die "${tool} not found on PATH."
 done
 [[ -f "$yt_dlp_path" ]] || die "yt-dlp not found: ${yt_dlp_path}"
-[[ -f "$batch_file" && -r "$batch_file" ]] || die "Batch file not found or not readable: ${batch_file}"
+# "-" reads the URLs from stdin; a pipe such as <(...) is readable but not a regular file
+if [[ "$batch_file" != "-" ]]; then
+    [[ -r "$batch_file" && ! -d "$batch_file" ]] || die "Batch file not found or not readable: ${batch_file}"
+fi
 
 # Ensure the target directory ends with a "/" and exists
 [[ "$target_directory" == */ ]] || target_directory="${target_directory}/"

@@ -43,6 +43,35 @@ def stream_mimetype(stream: dict) -> str:
     return ''
 
 
+def _temp_path_next_to(video_path: str, suffix: str) -> str:
+    """Create a unique empty file next to the video and return its path."""
+    directory, name = os.path.split(os.path.abspath(video_path))
+    file_descriptor, path = tempfile.mkstemp(dir=directory, prefix=os.path.splitext(name)[0] + '.', suffix=suffix)
+    os.close(file_descriptor)
+    return path
+
+
+def extract_stray_cover(video_path: str) -> str | None:
+    """Save a cover that a re-run turned into a PNG video track to a temporary PNG next to the video.
+
+    Returns the PNG path, or None if the file has no such track. The caller deletes the PNG.
+    """
+    for index, stream in enumerate(probe_streams(video_path)):
+        if (stream.get('codec_type') == 'video' and stream_mimetype(stream) == 'image/png'
+                and not stream.get('disposition', {}).get('attached_pic')):
+            break
+    else:
+        return None
+    png_path = _temp_path_next_to(video_path, '.cover.png')
+    result = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', video_path, '-map', f'0:{index}', '-c', 'copy',
+                             '-frames:v', '1', '-update', '1', png_path],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if result.returncode != 0:
+        os.remove(png_path)
+        raise MkvError(f'Extracting the embedded cover from {video_path} failed: {result.stderr.strip()}')
+    return png_path
+
+
 def replace_attachments(video_path: str, attachments: list[Attachment]) -> None:
     """Rewrite the MKV once: drop data streams and old copies of these attachments, add the new ones.
 
@@ -58,10 +87,7 @@ def replace_attachments(video_path: str, attachments: list[Attachment]) -> None:
 
     # A unique temporary file next to the video, so another file (such as a video titled
     # "<title>.tmp") is never overwritten; it takes the video's mode before ffmpeg fills it
-    directory, name = os.path.split(os.path.abspath(video_path))
-    file_descriptor, temp_path = tempfile.mkstemp(dir=directory, prefix=os.path.splitext(name)[0] + '.',
-                                                  suffix='.tmp.mkv')
-    os.close(file_descriptor)
+    temp_path = _temp_path_next_to(video_path, '.tmp.mkv')
     shutil.copymode(video_path, temp_path)
     command = ['ffmpeg', '-v', 'error', '-y', '-i', video_path]
     for index in kept:
