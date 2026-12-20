@@ -239,14 +239,15 @@ playlist_id = sys.argv[1]
 title = sys.argv[2]
 directory_parts = sys.argv[3:]
 
-### Execute yt-dlp to get information about all videos in playlist (playlist_index, url, title). Even private videos.
+### Execute yt-dlp to get information about all videos in playlist (playlist_index, title, url, id). Even private videos.
 import subprocess
 
 command = [
     'python3', '${yt_dlp_path}', '-i', '--no-warnings', '--flat-playlist',
-    '--print', 'playlist_index', '--print', 'title', '--print', 'url', playlist_id
+    '--print', 'playlist_index', '--print', 'title', '--print', 'url', '--print', 'id', playlist_id
 ]
 
+lines = []
 try:
     result = subprocess.run(
         command,
@@ -259,6 +260,32 @@ try:
 except subprocess.CalledProcessError as e:
     print('Command failed:', e.stderr)
 # End of executing yt-dlp
+
+### Collect IDs of downloaded videos: every .info.json with a matching .mkv in the target directory.
+### Scans up to two folders deep, which covers every output type (channel/playlist/video.mkv is the deepest).
+target_directory = '${target_directory}'
+downloaded_ids = set()
+
+for root, dirs, files in os.walk(target_directory):
+    relative_root = os.path.relpath(root, target_directory)
+    depth = 0 if relative_root == '.' else relative_root.count(os.sep) + 1
+    if depth >= 2:
+        dirs[:] = []  # Do not descend any deeper
+
+    file_names = set(files)
+    for file_name in files:
+        if not file_name.endswith('.info.json'):
+            continue
+        if file_name[:-len('.info.json')] + '.mkv' not in file_names:
+            continue
+        try:
+            with open(os.path.join(root, file_name), 'r', encoding='utf-8') as f:
+                video_id = json.load(f).get('id')
+        except (OSError, ValueError):
+            continue
+        if video_id:
+            downloaded_ids.add(video_id)
+# End of collecting IDs
 
 ### Code copied directly from yt-dlp yt-dlp/yt_dlp/utils.py https://github.com/yt-dlp/yt-dlp/blob/3c757d5ed2527b17881eb65c67ddbe0d1335771f/yt_dlp/utils.py#L652
 import re
@@ -309,8 +336,7 @@ def sanitize_filename(s, restricted=False):
 # Sanitise each directory component separately, so a "/" inside a title stays part of that component
 sanitised_path = ''.join(sanitize_filename(part) + '/' for part in directory_parts)
 
-input_file = '${target_directory}' + sanitised_path + sanitize_filename(title) + '.info.json'
-directory = '${target_directory}' + sanitised_path
+input_file = target_directory + sanitised_path + sanitize_filename(title) + '.info.json'
 
 with open(input_file, 'r') as f:
     json_data = json.load(f)
@@ -318,12 +344,11 @@ with open(input_file, 'r') as f:
 playlist_count = json_data['playlist_count']
 del json_data['playlist_count']
 
-playlist_download_count = 0
-for filename in os.listdir(directory):
-    if filename.lower().endswith('.mkv'):
-        playlist_download_count += 1
-
-entries = [{'index': lines[i], 'title': lines[i+1], 'url': lines[i+2]} for i in range(0, len(lines)-2, 3)]
+entries = [
+    {'index': lines[i], 'id': lines[i+3], 'title': lines[i+1], 'url': lines[i+2], 'downloaded': lines[i+3] in downloaded_ids}
+    for i in range(0, len(lines) - 3, 4)
+]
+playlist_download_count = sum(1 for entry in entries if entry['downloaded'])
 
 new_data = {
     'playlist_count': playlist_count,
@@ -339,7 +364,7 @@ with open(input_file, 'w', encoding='utf-8') as f:
 
 EOF
 " \
-    --exec "playlist:python3 - %(id)q %(title)q %(playlist_count)q %(webpage_url)q ${exec_directory_args} <<'EOF'
+    --exec "playlist:python3 - %(id)q %(title)q %(playlist_count)q %(webpage_url)q <<'EOF'
 #
 #   Attach playlist, missing_videos_number, playlist_count, playlist_download_count and entries to summary.log.json
 #
@@ -351,16 +376,16 @@ playlist_id = sys.argv[1]
 title = sys.argv[2]
 playlist_count_arg = sys.argv[3]
 webpage_url = sys.argv[4]
-directory_parts = sys.argv[5:]
 
-### Execute yt-dlp to get information about all videos in playlist (playlist_index, url, title). Even private videos.
+### Execute yt-dlp to get information about all videos in playlist (playlist_index, title, url, id). Even private videos.
 import subprocess
 
 command = [
     'python3', '${yt_dlp_path}', '-i', '--no-warnings', '--flat-playlist',
-    '--print', 'playlist_index', '--print', 'title', '--print', 'url', playlist_id
+    '--print', 'playlist_index', '--print', 'title', '--print', 'url', '--print', 'id', playlist_id
 ]
 
+lines = []
 try:
     result = subprocess.run(
         command,
@@ -374,57 +399,33 @@ except subprocess.CalledProcessError as e:
     print('Command failed:', e.stderr)
 # End of executing yt-dlp
 
-### Code copied directly from yt-dlp yt-dlp/yt_dlp/utils.py https://github.com/yt-dlp/yt-dlp/blob/3c757d5ed2527b17881eb65c67ddbe0d1335771f/yt_dlp/utils.py#L652
-import re
-import itertools
-import unicodedata
+### Collect IDs of downloaded videos: every .info.json with a matching .mkv in the target directory.
+### Scans up to two folders deep, which covers every output type (channel/playlist/video.mkv is the deepest).
+target_directory = '${target_directory}'
+downloaded_ids = set()
 
-ACCENT_CHARS = dict(zip('ÂÃÄÀÁÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖŐØŒÙÚÛÜŰÝÞßàáâãäåæçèéêëìíîïðñòóôõöőøœùúûüűýþÿ',
-                        itertools.chain('AAAAAA', ['AE'], 'CEEEEIIIIDNOOOOOOO', ['OE'], 'UUUUUY', ['TH', 'ss'],
-                                        'aaaaaa', ['ae'], 'ceeeeiiiionooooooo', ['oe'], 'uuuuuy', ['th'], 'y')))
+for root, dirs, files in os.walk(target_directory):
+    relative_root = os.path.relpath(root, target_directory)
+    depth = 0 if relative_root == '.' else relative_root.count(os.sep) + 1
+    if depth >= 2:
+        dirs[:] = []  # Do not descend any deeper
 
-def sanitize_filename(s, restricted=False):
-    if s == '':
-        return ''
+    file_names = set(files)
+    for file_name in files:
+        if not file_name.endswith('.info.json'):
+            continue
+        if file_name[:-len('.info.json')] + '.mkv' not in file_names:
+            continue
+        try:
+            with open(os.path.join(root, file_name), 'r', encoding='utf-8') as f:
+                video_id = json.load(f).get('id')
+        except (OSError, ValueError):
+            continue
+        if video_id:
+            downloaded_ids.add(video_id)
+# End of collecting IDs
 
-    def replace_insane(char):
-        if restricted and char in ACCENT_CHARS:
-            return ACCENT_CHARS[char]
-        elif not restricted and char == '\\n':
-            return '\\0 '
-        elif not restricted and char in '\"*:<>?|/\\\\':
-            # Replace with their full-width unicode counterparts
-            return {'/': '\\u29F8', '\\\\': '\\u29f9'}.get(char, chr(ord(char) + 0xfee0))
-        elif char == '?' or ord(char) < 32 or ord(char) == 127:
-            return ''
-        elif char == '\"':
-            return '' if restricted else '\\''
-        elif char == ':':
-            return '\\0_\\0-' if restricted else '\\0 \\0-'
-        elif char in '\\\\/|*<>':
-            return '\\0_'
-        if restricted and (char in '!&\\'()[]{}$;\`^,#' or char.isspace() or ord(char) > 127):
-            return '\\0_'
-        return char
-
-    if restricted:
-        s = unicodedata.normalize('NFKC', s)
-    s = re.sub(r'[0-9]+(?::[0-9]+)+', lambda m: m.group(0).replace(':', '_'), s)  # Handle timestamps
-    result = ''.join(map(replace_insane, s))
-    result = re.sub(r'(\\0.)(?:(?=\\1)..)+', r'\\1', result)  # Remove repeated substitute chars
-    STRIP_RE = r'(?:\\0.|[ _-])*'
-    result = re.sub(f'^\\0.{STRIP_RE}|{STRIP_RE}\\0.$', '', result)  # Remove substitute chars from start/end
-    result = result.replace('\\0', '') or '_'
-
-    return result
-
-### end of copied code
-
-# Sanitise each directory component separately, so a "/" inside a title stays part of that component
-sanitised_path = ''.join(sanitize_filename(part) + '/' for part in directory_parts)
-
-input_file = '${target_directory}' + 'summary.log.json'
-directory = '${target_directory}' + sanitised_path
+input_file = target_directory + 'summary.log.json'
 
 if os.path.exists(input_file):
     with open(input_file, 'r') as f:
@@ -441,15 +442,14 @@ try:
 except (ValueError, TypeError):
     playlist_count = 0
 
-playlist_download_count = 0
-for filename in os.listdir(directory):
-    if filename.lower().endswith('.mkv'):
-        playlist_download_count += 1
+entries = [
+    {'index': lines[i], 'id': lines[i+3], 'title': lines[i+1], 'url': lines[i+2], 'downloaded': lines[i+3] in downloaded_ids}
+    for i in range(0, len(lines) - 3, 4)
+]
+playlist_download_count = sum(1 for entry in entries if entry['downloaded'])
 
 playlist_title = title
 new_data = {playlist_title: {}}
-
-entries = [{'index': lines[i], 'title': lines[i+1], 'url': lines[i+2]} for i in range(0, len(lines)-2, 3)]
 
 new_data[playlist_title]['playlist_count'] = playlist_count
 new_data[playlist_title]['playlist_download_count'] = playlist_download_count
