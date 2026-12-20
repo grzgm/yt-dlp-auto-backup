@@ -127,3 +127,35 @@ def run_playlist_step(target: Path, listings: dict, *, playlist_id: str, title: 
 
 def read_summary(target: Path) -> dict:
     return json.loads((target / 'summary.log.json').read_text(encoding='utf-8'))
+
+
+# Entry script helpers
+
+def stub_bin(directory: Path, tools: list[str]) -> Path:
+    """Create executable stubs that exit 0, for tools the entry script only checks for."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for tool in tools:
+        stub = directory / tool
+        stub.write_text('#!/bin/sh\nexit 0\n')
+        stub.chmod(0o755)
+    return directory
+
+
+def tools_bin(directory: Path, tools: list[str]) -> Path:
+    """Create a folder with symlinks to the real tools, to run with a restricted PATH."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for tool in tools:
+        (directory / tool).symlink_to(shutil.which(tool))
+    return directory
+
+
+def run_script(*args: str, cwd: Path | None = None, env: dict | None = None,
+               script: Path = SCRIPT) -> subprocess.CompletedProcess:
+    """Run the entry script directly, so its shebang is used. A hang fails the test after 60 seconds."""
+    return subprocess.run([str(script), *args], cwd=cwd, capture_output=True, text=True,
+                          env={**os.environ, **(env or {})}, timeout=60)
+
+
+def exec_quote(value: str) -> str:
+    """What the entry script's exec_quote produces: POSIX single quotes, then every % doubled."""
+    return ("'" + value.replace("'", "'\\''") + "'").replace('%', '%%')
