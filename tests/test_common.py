@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +34,20 @@ class JsonFileTests(unittest.TestCase):
             write_json(str(self.path), {'a': object()})
         self.assertEqual(read_json(str(self.path)), {'a': 1})
         self.assertEqual(os.listdir(self.dir), [self.path.name])
+
+    def test_write_json_keeps_existing_mode(self):
+        self.path.write_text('{}')
+        os.chmod(self.path, 0o644)
+        write_json(str(self.path), {'a': 1})
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o644)
+
+    def test_write_json_new_file_follows_umask(self):
+        old_umask = os.umask(0o022)
+        try:
+            write_json(str(self.path), {'a': 1})
+        finally:
+            os.umask(old_umask)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o644)
 
     def test_read_json_invalid_raises_json_file_error(self):
         self.path.write_text('not json')

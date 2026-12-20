@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 
 
@@ -20,7 +22,7 @@ class MkvError(Exception):
 def probe_streams(path: str) -> list[dict]:
     """Return the stream list ffprobe reports for a file."""
     result = subprocess.run(['ffprobe', '-v', 'error', '-print_format', 'json', '-show_streams', path],
-                            capture_output=True, text=True)
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if result.returncode != 0:
         raise MkvError(f'ffprobe failed for {path}: {result.stderr.strip()}')
     try:
@@ -54,7 +56,13 @@ def replace_attachments(video_path: str, attachments: list[Attachment]) -> None:
     kept = [index for index, stream in enumerate(probe_streams(video_path))
             if stream.get('codec_type') != 'data' and stream_mimetype(stream) not in replaced_types]
 
-    temp_path = os.path.splitext(video_path)[0] + '.tmp.mkv'
+    # A unique temporary file next to the video, so another file (such as a video titled
+    # "<title>.tmp") is never overwritten; it takes the video's mode before ffmpeg fills it
+    directory, name = os.path.split(os.path.abspath(video_path))
+    file_descriptor, temp_path = tempfile.mkstemp(dir=directory, prefix=os.path.splitext(name)[0] + '.',
+                                                  suffix='.tmp.mkv')
+    os.close(file_descriptor)
+    shutil.copymode(video_path, temp_path)
     command = ['ffmpeg', '-v', 'error', '-y', '-i', video_path]
     for index in kept:
         command += ['-map', f'0:{index}']
@@ -66,7 +74,8 @@ def replace_attachments(video_path: str, attachments: list[Attachment]) -> None:
                     f'-metadata:s:{output_index}', f'filename={attachment.filename}']
     command.append(temp_path)
 
-    result = subprocess.run(command, capture_output=True, text=True)
+    # stdin from /dev/null: ffmpeg reading the terminal would stop a backup running as a background job
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if result.returncode != 0:
         if os.path.exists(temp_path):
             os.remove(temp_path)

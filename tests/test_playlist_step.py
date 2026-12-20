@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -112,6 +113,20 @@ class PlaylistStepTests(unittest.TestCase):
         self.step(playlist_count='NA')
         record = read_summary(self.target)['Example Playlist']
         self.assertEqual((record['playlist_count'], record['missing_videos_number']), (3, 1))
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can read files without read permission')
+    def test_unreadable_summary_is_not_replaced(self):
+        summary = self.target / 'summary.log.json'
+        write_json(summary, {'Other': {'playlist_count': 1}})
+        before = summary.read_bytes()
+        summary.chmod(0)
+        self.addCleanup(summary.chmod, 0o644)
+        result, _ = self.step()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('ERROR', result.stderr)
+        summary.chmod(0o644)
+        self.assertEqual(summary.read_bytes(), before)
+        self.assertIn('entries', json.loads(self.playlist_json.read_text()))
 
     def test_invalid_summary_starts_empty_with_warning(self):  # Review Focus
         (self.target / 'summary.log.json').write_text('not json')

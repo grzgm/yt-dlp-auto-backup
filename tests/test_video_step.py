@@ -1,13 +1,14 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from support import chapters, format_tags, has_ffmpeg, make_png, make_video, run_lib, streams, write_json
-from mkv import stream_mimetype
+from support import LIB_DIR, chapters, format_tags, has_ffmpeg, make_png, make_video, run_lib, streams, write_json
+from mkv import Attachment, MkvError, replace_attachments, stream_mimetype
 
 
 @unittest.skipUnless(has_ffmpeg(), 'ffmpeg and ffprobe are required')
@@ -88,6 +89,42 @@ class VideoStepTests(unittest.TestCase):
         self.assertEqual(run_lib('process_video.py', str(self.video)).returncode, 1)
         self.assertEqual(self.video.read_bytes(), b'not a video')
         self.assertEqual(list(self.dir.glob('*.tmp.mkv')), [])
+
+    def test_does_not_touch_a_video_named_like_the_temporary_file(self):
+        other = self.dir / 'Video 1.tmp.mkv'
+        other.write_bytes(b'another video')
+        self.assertEqual(run_lib('process_video.py', str(self.video)).returncode, 0)
+        self.assertEqual(other.read_bytes(), b'another video')
+
+    def test_keeps_video_file_mode(self):
+        os.chmod(self.video, 0o640)
+        self.assertEqual(run_lib('process_video.py', str(self.video)).returncode, 0)
+        self.assertEqual(stat.S_IMODE(os.stat(self.video).st_mode), 0o640)
+
+    def test_ffmpeg_failure_after_probe_keeps_original_and_leaves_no_temp_file(self):
+        before = self.video.read_bytes()
+        missing = Attachment(str(self.dir / 'missing.json'), 'info.json', 'application/json')
+        with self.assertRaises(MkvError):
+            replace_attachments(str(self.video), [missing])
+        self.assertEqual(self.video.read_bytes(), before)
+        self.assertEqual(sorted(path.name for path in self.dir.iterdir()),
+                         ['Video 1.info.json', 'Video 1.mkv', 'Video 1.png'])
+
+    @unittest.skipUnless(os.path.exists('/proc/self/fd/0'), 'needs /proc')
+    def test_ffmpeg_and_ffprobe_do_not_read_the_terminal(self):
+        # ffmpeg reading the terminal stops a backup that runs as a background job
+        wrappers = self.dir / 'bin'
+        wrappers.mkdir()
+        log = self.dir / 'stdin.log'
+        for tool in ('ffmpeg', 'ffprobe'):
+            wrapper = wrappers / tool
+            wrapper.write_text(f'#!/bin/sh\nreadlink /proc/$$/fd/0 >> "{log}"\nexec "{shutil.which(tool)}" "$@"\n')
+            wrapper.chmod(0o755)
+        result = subprocess.run(['python3', str(LIB_DIR / 'process_video.py'), str(self.video)],
+                                stdin=subprocess.PIPE, capture_output=True, text=True,
+                                env={**os.environ, 'PATH': f'{wrappers}:{os.environ["PATH"]}'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(log.read_text().split()), {'/dev/null'})
 
     def test_non_mkv_path_exits_1(self):
         clip = self.dir / 'clip.mp4'

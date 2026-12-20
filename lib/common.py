@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import sys
 import tempfile
 from collections.abc import Callable
@@ -33,13 +34,24 @@ class JsonFileError(Exception):
     """A JSON file could not be read or parsed."""
 
 
+class JsonUnreadableError(JsonFileError):
+    """A JSON file exists but could not be read (permissions, I/O error)."""
+
+
 def read_json(path: str) -> Any:
-    """Return the parsed contents of a JSON file, or raise JsonFileError."""
+    """Return the parsed contents of a JSON file.
+
+    Raises JsonUnreadableError if the file cannot be read and JsonFileError if it is not valid JSON.
+    """
     try:
         with open(path, encoding='utf-8') as file:
-            return json.load(file)
-    except (OSError, ValueError) as exc:
-        raise JsonFileError(f'Cannot read JSON file {path}: {exc}') from exc
+            text = file.read()
+    except OSError as exc:
+        raise JsonUnreadableError(f'Cannot read JSON file {path}: {exc}') from exc
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise JsonFileError(f'Invalid JSON in {path}: {exc}') from exc
 
 
 def write_json(path: str, data: Any, indent: int | None = None) -> None:
@@ -55,10 +67,22 @@ def write_json(path: str, data: Any, indent: int | None = None) -> None:
             os.unlink(temp_path)
             raise
     try:
+        # NamedTemporaryFile creates the file owner-only (0600); keep the target's mode instead
+        os.chmod(temp_path, _file_mode(path))
         os.replace(temp_path, path)
     except BaseException:
         os.unlink(temp_path)
         raise
+
+
+def _file_mode(path: str) -> int:
+    """The mode of an existing file, or the default mode for a new file under the current umask."""
+    try:
+        return stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        umask = os.umask(0)
+        os.umask(umask)
+        return 0o666 & ~umask
 
 
 def run_step(step: Callable[[], bool]) -> NoReturn:

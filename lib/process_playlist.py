@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 
-from common import JsonFileError, error, info, read_json, run_step, warning, write_json
+from common import JsonFileError, JsonUnreadableError, error, info, read_json, run_step, warning, write_json
 from scan import scan_target
 
 COUNT_KEYS = ('playlist_count', 'playlist_download_count', 'missing_videos_number')
@@ -41,12 +41,19 @@ def list_playlist(yt_dlp_path: str, url: str) -> tuple[list[dict], bool]:
     return entries, True
 
 
-def load_summary(target_directory: str) -> dict:
+def load_summary(target_directory: str) -> dict | None:
+    """Return summary.log.json, {} if it is missing or invalid, or None if it cannot be read.
+
+    An unreadable file is never replaced: it may hold the records of every other playlist.
+    """
     path = os.path.join(target_directory, SUMMARY_FILE)
     if not os.path.exists(path):
         return {}
     try:
         summary = read_json(path)
+    except JsonUnreadableError as exc:
+        error(f'{exc}; {SUMMARY_FILE} left unchanged')
+        return None
     except JsonFileError as exc:
         warning(f'{exc}; starting a new summary')
         return {}
@@ -151,7 +158,9 @@ def process_playlist(target_directory: str, yt_dlp_path: str, playlist_id: str, 
 
     scan = scan_target(target_directory)
     summary = load_summary(target_directory)
-    record = build_record(listing, scan.video_ids, summary, playlist_count, title)
+    if summary is None:
+        succeeded = False
+    record = build_record(listing, scan.video_ids, summary or {}, playlist_count, title)
 
     paths = scan.playlist_files.get((playlist_id, title), [])
     if not paths:
@@ -163,8 +172,10 @@ def process_playlist(target_directory: str, yt_dlp_path: str, playlist_id: str, 
             error(f'Updating playlist info JSON failed: {exc}')
             succeeded = False
 
-    summary[title] = {**{key: record[key] for key in COUNT_KEYS}, 'playlist_url': url, 'entries': record['entries']}
-    write_json(os.path.join(target_directory, SUMMARY_FILE), summary, indent=2)
+    if summary is not None:
+        summary[title] = {**{key: record[key] for key in COUNT_KEYS}, 'playlist_url': url,
+                          'entries': record['entries']}
+        write_json(os.path.join(target_directory, SUMMARY_FILE), summary, indent=2)
     info(f'Playlist "{title}": {record["playlist_download_count"]} of {record["playlist_count"]} downloaded')
     return succeeded
 
