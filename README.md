@@ -1,17 +1,17 @@
 # yt-dlp-auto-backup
 
-A Bash wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) for archiving videos, playlists and channels. Each video is saved as an MKV file with its metadata, chapters, info JSON and thumbnail embedded, and every playlist gets a record of what it contains and which videos are missing from the backup.
+A wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) that archives videos, playlists and channels. The `yt-dlp-auto-backup.sh` script runs yt-dlp with archiving options, and Python steps in `lib/` post-process the downloads: each video becomes an MKV file with its metadata, chapters, info JSON and thumbnail embedded, and every playlist gets a record of what it contains and which videos are missing from the backup.
 
 ## Features
 
 - Downloads every URL listed in a batch file and merges the result into MKV. Downloads in other formats are remuxed to MKV by yt-dlp.
 - Embeds metadata and chapters, and attaches the info JSON (`info.json`) and thumbnail (`cover.png`) to each MKV file.
-- Replaces existing attachments instead of duplicating them, so the script can be re-run on the same target directory.
+- Can be re-run on the same target directory to update the records: videos already on disk are not downloaded again, and existing attachments are replaced instead of duplicated.
 - Keeps a trimmed `.info.json` next to each video: `formats`, `automatic_captions`, `subtitles` and `heatmap` are cleared and `thumbnails` is removed.
 - Adds the total, downloaded and missing video counts to each playlist's info JSON, plus a list of every entry, including private videos, showing whether each one is downloaded.
 - Collects the same statistics for all playlists in a single `summary.log.json`.
 - Combines the counts of a channel's tabs, or of the playlists in a Playlists tab, into one record (see [Channels and other containers](#channels-and-other-containers)).
-- Offers four directory layouts: `bare`, `video`, `playlist` and `channel`.
+- Offers four folder layouts: `bare`, `video`, `playlist` and `channel`.
 
 ## Requirements
 
@@ -19,6 +19,8 @@ A Bash wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) for archiving v
 - Python 3.11 or newer (the minimum for current yt-dlp releases)
 - FFmpeg (`ffmpeg` and `ffprobe`)
 - The yt-dlp platform-independent zipimport binary (the release asset named `yt-dlp`)
+
+The Python steps use only the standard library, so there is nothing to install with `pip`. Keep `yt-dlp-auto-backup.sh` and the `lib/` folder together: the script finds `lib/` through its own location, so a symlink to the script (for example in `~/.local/bin/`) also works.
 
 ## Usage
 
@@ -30,7 +32,7 @@ A Bash wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) for archiving v
 |---|---|---|
 | `--batch-file <file>` | Text file with the URLs to download, or `-` to read them from standard input. Required. | |
 | `--yt-dlp-path <file>` | Path to the yt-dlp zipimport binary. | `~/Videos/yt-dlp` |
-| `--output-type <type>` | Directory layout: `bare`, `video`, `playlist` or `channel`. | `playlist` |
+| `--output-type <type>` | Folder layout: `bare`, `video`, `playlist` or `channel`. See [Output types](#output-types). | `playlist` |
 | `--windows-filenames` | Makes filenames Windows-compatible, which is useful when saving to an NTFS or exFAT drive. | Off |
 | `-h`, `--help` | Shows the options and exits. | |
 | `target_directory` | Where to save everything. Created if it does not exist. | `~/Videos/` |
@@ -47,18 +49,37 @@ https://www.youtube.com/playlist?list=<playlist_id>
 
 # Single videos
 https://www.youtube.com/watch?v=<video_id>
+
+# Channels
+https://www.youtube.com/@<channel>
 ```
 
 ### Output types
 
-| Type | Video location |
-|---|---|
-| `bare` | `<target>/<video title>.mkv` |
-| `video` | `<target>/<video title>/<video title>.mkv` |
-| `playlist` | `<target>/<playlist title>/<video title>.mkv` |
-| `channel` | `<target>/<channel>/<playlist title>/<video title>.mkv` |
+The output type only decides which folders the files go into. It does not change what is downloaded, and every type works with any mix of playlist, video and channel URLs in one batch file.
 
-With `playlist` and `channel`, a video that is not part of a playlist uses its own title in place of the playlist title.
+For example, take a batch file with three URLs:
+
+- **Video URL**: *Video 3* by *Channel A*, not in a playlist
+- **Playlist URL**: *Playlist 1* by *Channel A*, containing *Video 1* (by *Channel A*) and *Video 2* (by *Channel B*)
+- **Channel URL**: *Channel C*, with *Video 4* on its Videos tab and *Short 1* on its Shorts tab
+
+Each output type saves the videos here, relative to the target directory:
+
+| Output type | Video URL | Playlist URL | Channel URL |
+|---|---|---|---|
+| `bare` | `Video 3.mkv` | `Video 1.mkv`<br>`Video 2.mkv` | `Video 4.mkv`<br>`Short 1.mkv` |
+| `video` | `Video 3/Video 3.mkv` | `Video 1/Video 1.mkv`<br>`Video 2/Video 2.mkv` | `Video 4/Video 4.mkv`<br>`Short 1/Short 1.mkv` |
+| `playlist` (default) | `Video 3/Video 3.mkv` | `Playlist 1/Video 1.mkv`<br>`Playlist 1/Video 2.mkv` | `Channel C - Videos/Video 4.mkv`<br>`Channel C - Shorts/Short 1.mkv` |
+| `channel` | `Channel A/Video 3/Video 3.mkv` | `Channel A/Playlist 1/Video 1.mkv`<br>`Channel B/Playlist 1/Video 2.mkv` | `Channel C/Channel C - Videos/Video 4.mkv`<br>`Channel C/Channel C - Shorts/Short 1.mkv` |
+
+- Each video's `.info.json` is saved next to it.
+- A single video has no playlist, so `playlist` and `channel` name its folder after the video.
+- Each channel tab is a playlist of its own, so Video 4 and Short 1 are saved in separate folders.
+- `channel` uses the channel that uploaded each video, so Video 2 is saved under Channel B, although Playlist 1 belongs to Channel A.
+- With `bare`, everything goes straight into the target directory, including the info JSON and thumbnail of each playlist, channel and channel tab.
+
+[Folder layouts](#folder-layouts) lists every file each type creates.
 
 ### Examples
 
@@ -80,31 +101,183 @@ Use yt-dlp from a different location:
 ./yt-dlp-auto-backup.sh --batch-file urls.txt --yt-dlp-path ~/bin/yt-dlp ~/Archive
 ```
 
+Read the URLs from standard input instead of a file:
+
+```sh
+echo "https://www.youtube.com/watch?v=<video_id>" | ./yt-dlp-auto-backup.sh --batch-file -
+```
+
 ## Output
 
-With the default `playlist` layout, the target directory looks like this:
+| File | Contents |
+|---|---|
+| `<video title>.mkv` | The video with embedded metadata and chapters, plus `info.json` and `cover.png` attachments. |
+| `<video title>.info.json` | The trimmed video info JSON, also kept on disk. The video thumbnail is deleted from disk once it has been attached. |
+| `<playlist title>.info.json` | The info JSON of a playlist, channel or channel tab, with `playlist_count`, `playlist_download_count`, `missing_videos_number` and `entries` added. |
+| `<playlist title>.jpg` | The playlist, channel or channel tab thumbnail as downloaded, usually a JPEG. It is not converted or embedded. |
+| `summary.log.json` | Statistics for every playlist, keyed by playlist title. Existing playlists are updated and others are kept between runs. |
+| `output.log` | yt-dlp, FFmpeg and script output, including errors. Appended on each run. |
+| `error.log` | Errors only. Appended on each run. |
+
+The logs contain ANSI colour codes, because yt-dlp runs with `--color always`. View them with `less -R output.log`.
+
+### Folder layouts
+
+The trees below show what each output type produces for this batch file:
+
+```text
+# Playlist 1 by Channel A, with Video 1 (Channel A) and Video 2 (Channel B)
+https://www.youtube.com/playlist?list=<playlist_id>
+
+# Video 3 by Channel A, not in a playlist
+https://www.youtube.com/watch?v=<video_id>
+
+# Channel C, with Video 4 on its Videos tab and Short 1 on its Shorts tab
+https://www.youtube.com/@<channel>
+```
+
+Every playlist gets an info JSON and a thumbnail named after it. A channel URL is a playlist of the channel's tabs, so Channel C gets a pair of its own, and each tab (`Channel C - Videos`, `Channel C - Shorts`) gets one too. `summary.log.json` is the same for every output type.
+
+#### `bare`
+
+Everything is saved directly in the target directory.
 
 ```text
 <target>/
     output.log
     error.log
     summary.log.json
-    <playlist title>/
-        <playlist title>.info.json
-        <video title>.mkv
-        <video title>.info.json
+    Playlist 1.info.json
+    Playlist 1.jpg
+    Video 1.mkv
+    Video 1.info.json
+    Video 2.mkv
+    Video 2.info.json
+    Video 3.mkv
+    Video 3.info.json
+    Channel C.info.json
+    Channel C.jpg
+    Channel C - Videos.info.json
+    Channel C - Videos.jpg
+    Video 4.mkv
+    Video 4.info.json
+    Channel C - Shorts.info.json
+    Channel C - Shorts.jpg
+    Short 1.mkv
+    Short 1.info.json
 ```
 
-| File | Contents |
-|---|---|
-| `<video title>.mkv` | The video with embedded metadata and chapters, plus `info.json` and `cover.png` attachments. |
-| `<video title>.info.json` | The trimmed video info JSON, also kept on disk. The thumbnail is deleted from disk once it has been attached. |
-| `<playlist title>.info.json` | The playlist info JSON with `playlist_count`, `playlist_download_count`, `missing_videos_number` and `entries` added. |
-| `summary.log.json` | Statistics for every playlist, keyed by playlist title. Existing playlists are updated and others are kept between runs. |
-| `output.log` | yt-dlp, FFmpeg and script output, including errors. Appended on each run. |
-| `error.log` | Errors only. Appended on each run. |
+#### `video`
 
-The logs contain ANSI colour codes, because yt-dlp runs with `--color always`. View them with `less -R output.log`.
+Each video gets a folder of its own, and so do the files of each playlist.
+
+```text
+<target>/
+    output.log
+    error.log
+    summary.log.json
+    Playlist 1/
+        Playlist 1.info.json
+        Playlist 1.jpg
+    Video 1/
+        Video 1.mkv
+        Video 1.info.json
+    Video 2/
+        Video 2.mkv
+        Video 2.info.json
+    Video 3/
+        Video 3.mkv
+        Video 3.info.json
+    Channel C/
+        Channel C.info.json
+        Channel C.jpg
+    Channel C - Videos/
+        Channel C - Videos.info.json
+        Channel C - Videos.jpg
+    Video 4/
+        Video 4.mkv
+        Video 4.info.json
+    Channel C - Shorts/
+        Channel C - Shorts.info.json
+        Channel C - Shorts.jpg
+    Short 1/
+        Short 1.mkv
+        Short 1.info.json
+```
+
+#### `playlist` (default)
+
+Each playlist gets a folder with its videos. Video 3 is not in a playlist, so its folder is named after the video.
+
+```text
+<target>/
+    output.log
+    error.log
+    summary.log.json
+    Playlist 1/
+        Playlist 1.info.json
+        Playlist 1.jpg
+        Video 1.mkv
+        Video 1.info.json
+        Video 2.mkv
+        Video 2.info.json
+    Video 3/
+        Video 3.mkv
+        Video 3.info.json
+    Channel C/
+        Channel C.info.json
+        Channel C.jpg
+    Channel C - Videos/
+        Channel C - Videos.info.json
+        Channel C - Videos.jpg
+        Video 4.mkv
+        Video 4.info.json
+    Channel C - Shorts/
+        Channel C - Shorts.info.json
+        Channel C - Shorts.jpg
+        Short 1.mkv
+        Short 1.info.json
+```
+
+#### `channel`
+
+The `playlist` layout, grouped by channel.
+
+```text
+<target>/
+    output.log
+    error.log
+    summary.log.json
+    Channel A/
+        Playlist 1/
+            Playlist 1.info.json
+            Playlist 1.jpg
+            Video 1.mkv
+            Video 1.info.json
+        Video 3/
+            Video 3.mkv
+            Video 3.info.json
+    Channel B/
+        Playlist 1/
+            Video 2.mkv
+            Video 2.info.json
+    Channel C/
+        Channel C/
+            Channel C.info.json
+            Channel C.jpg
+        Channel C - Videos/
+            Channel C - Videos.info.json
+            Channel C - Videos.jpg
+            Video 4.mkv
+            Video 4.info.json
+        Channel C - Shorts/
+            Channel C - Shorts.info.json
+            Channel C - Shorts.jpg
+            Short 1.mkv
+            Short 1.info.json
+```
+
+The channel folder of a video is the video's own channel, so a playlist with videos from several channels is split: Video 2 is in `Channel B/Playlist 1/`, while the playlist's info JSON and thumbnail stay with its owner, Channel A. Video 2 still counts as downloaded in the playlist's record, because the script looks for videos across the whole target directory.
 
 ### summary.log.json
 
@@ -200,7 +373,7 @@ Run the tests with:
 python3 -m unittest discover -s tests -v
 ```
 
-The tests use only the Python standard library. The video step tests need `ffmpeg` and `ffprobe` and are skipped without them. Set `YT_DLP_PATH` to the yt-dlp zipimport binary to also run the test that expands the `--exec` commands with the real yt-dlp and runs them through `/bin/sh`:
+The tests use only the Python standard library. The video step tests need `ffmpeg` and `ffprobe` and are skipped without them. Set `YT_DLP_PATH` to the yt-dlp zipimport binary to also run the two tests that use the real yt-dlp: one expands the `--exec` commands and runs them through `/bin/sh`, and the other runs the whole script offline on a local video, twice:
 
 ```sh
 YT_DLP_PATH=~/Videos/yt-dlp python3 -m unittest discover -s tests -v
