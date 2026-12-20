@@ -78,6 +78,21 @@ class ContainerPlaylistTests(unittest.TestCase):
         self.assertEqual([record['entries'][1][k] for k in COUNT_KEYS], [None, None, None])
         self.assertEqual([record[k] for k in COUNT_KEYS], [3, 2, 1])
 
+    def test_malformed_child_record_counts_as_missing(self):
+        malformed = {'not a record': 'oops',
+                     'counts as text': {'playlist_count': '2', 'playlist_download_count': '2',
+                                        'missing_videos_number': '0'}}
+        for name, shorts_record in malformed.items():
+            with self.subTest(name):
+                write_json(self.target / 'summary.log.json',
+                           {'Ch - Videos': child(3, 2), 'Ch - Shorts': shorts_record})
+                result, _ = self.step()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('WARNING', result.stderr)
+                record = read_summary(self.target)['Ch']
+                self.assertEqual([record['entries'][1][k] for k in COUNT_KEYS], [None, None, None])
+                self.assertEqual([record[k] for k in COUNT_KEYS], [3, 2, 1])
+
     def test_container_with_videos_and_playlists(self):  # Review Focus
         make_video_files(self.target / 'Ch' / 'Ch', 'Loose video', 'v9')
         self.listings[CHANNEL_URL]['entries'] = [tab('Ch - Videos', 'videos'), flat_video('v9', 'Loose video')]

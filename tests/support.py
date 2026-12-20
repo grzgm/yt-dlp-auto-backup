@@ -106,7 +106,8 @@ def flat_video(video_id: str, title: str) -> dict:
 
 
 def run_playlist_step(target: Path, listings: dict, *, playlist_id: str, title: str, playlist_count: str,
-                      url: str, fail: bool = False) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+                      url: str, fail: bool = False,
+                      listing_exit: int = 0) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
     """Run lib/process_playlist.py with the fake yt-dlp; return the result and the listing calls."""
     with tempfile.TemporaryDirectory() as temp:
         listings_file = Path(temp) / 'listings.json'
@@ -115,6 +116,8 @@ def run_playlist_step(target: Path, listings: dict, *, playlist_id: str, title: 
         env = {'FAKE_YT_DLP_LISTINGS': str(listings_file), 'FAKE_YT_DLP_CALLS': str(calls_file)}
         if fail:
             env['FAKE_YT_DLP_FAIL'] = '1'
+        if listing_exit:
+            env['FAKE_YT_DLP_LISTING_EXIT'] = str(listing_exit)
         result = run_lib('process_playlist.py',
                          '--target-directory', f'{target}/', '--yt-dlp-path', str(FAKE_YT_DLP),
                          '--playlist-id', playlist_id, '--title', title,

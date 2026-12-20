@@ -82,6 +82,14 @@ class PlaylistStepTests(unittest.TestCase):
         self.assertEqual((record['entries'], record['playlist_download_count'], record['missing_videos_number']),
                          ([], 0, 3))
 
+    def test_listing_with_errors_keeps_its_entries_and_exits_1(self):
+        # yt-dlp exits non-zero but still prints the listing when some entries fail
+        result, _ = self.step(listing_exit=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('ERROR', result.stderr)
+        record = read_summary(self.target)['Example Playlist']
+        self.assertEqual((len(record['entries']), record['playlist_download_count']), (3, 2))
+
     def test_missing_playlist_info_json_warns(self):
         self.playlist_json.unlink()
         result, _ = self.step()

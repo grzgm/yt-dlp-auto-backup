@@ -9,8 +9,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import (FAKE_YT_DLP, LIB_DIR, SCRIPT, exec_quote, flat_video, make_playlist_json, read_summary,
-                     run_script, stub_bin, tools_bin, write_json)
+from support import (FAKE_YT_DLP, LIB_DIR, SCRIPT, exec_quote, flat_video, has_ffmpeg, make_playlist_json,
+                     read_summary, run_script, streams, stub_bin, tools_bin, write_json)
+from mkv import stream_mimetype
 
 
 def value(argv, option):
@@ -171,6 +172,38 @@ class EntryScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(read_summary(self.target)[title]['playlist_url'], url)
         self.assertEqual(json.loads(playlist_json.read_text())['playlist_count'], 1)
+
+
+@unittest.skipUnless(os.environ.get('YT_DLP_PATH') and has_ffmpeg(),
+                     'set YT_DLP_PATH to a yt-dlp zipimport binary; needs ffmpeg and ffprobe')
+class EndToEndTests(unittest.TestCase):
+    """The real script with the real yt-dlp and ffmpeg, offline, backing up a local MP4 twice."""
+
+    def test_backup_of_a_local_video_twice(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        # A temporary yt-dlp config that allows file:// URLs and blocks network access
+        config = tmp / 'config' / 'yt-dlp' / 'config'
+        config.parent.mkdir(parents=True)
+        config.write_text('--enable-file-urls\n--proxy http://127.0.0.1:9\n')
+        clip = tmp / 'clip.mp4'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x48:rate=10',
+                        '-f', 'lavfi', '-i', 'sine=duration=1', '-c:v', 'mpeg4', '-c:a', 'aac', str(clip)],
+                       check=True)
+        batch = tmp / 'urls.txt'
+        batch.write_text(clip.as_uri() + '\n')
+        target = tmp / 'backup'
+        video = target / 'clip' / 'clip.mkv'
+        for run in (1, 2):
+            with self.subTest(run=run):
+                result = run_script('--yt-dlp-path', os.environ['YT_DLP_PATH'], '--batch-file', str(batch),
+                                    str(target), env={'XDG_CONFIG_HOME': str(tmp / 'config')})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(video.exists())  # remuxed from MP4 by --remux-video mkv
+                self.assertFalse((target / 'clip' / 'clip.mp4').exists())
+                mimetypes = [stream_mimetype(stream) for stream in streams(video)]
+                self.assertEqual(mimetypes.count('application/json'), 1)
+        self.assertIn('Not remuxing', result.stdout + result.stderr)  # the second run left the MKV alone
 
 
 if __name__ == '__main__':
